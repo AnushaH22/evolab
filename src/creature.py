@@ -3,34 +3,67 @@ import random
 
 import pygame
 
-CREATURE_COLOR = (80, 160, 255)
-ENERGY_DRAIN = 0.08
+from src.genes import Genes
+
+# Energy settings
+START_ENERGY = 100.0
+MAX_ENERGY = 150.0
+BASE_DRAIN = 0.03
+SPEED_DRAIN = 0.01
+VISION_DRAIN = 0.0002
+
+# Reproduction settings
+REPRODUCE_THRESHOLD = 120.0
+REPRODUCE_COST = 60.0
+CHILD_ENERGY = 50.0
 
 
 class Creature:
-    def __init__(self, x, y, speed=2.0, radius=6):
+    def __init__(self, x, y, genes=None, energy=START_ENERGY):
         self.x = x
         self.y = y
-        self.speed = speed
-        self.radius = radius
+        self.genes = genes if genes is not None else Genes()
+        self.radius = 6
         self.angle = random.uniform(0, 2 * math.pi)
-        self.energy = 100.0
-        self.max_energy = 150.0
+        self.energy = energy
 
     @property
     def is_alive(self):
         return self.energy > 0
 
-    def update(self, width, height):
-        # Moving costs energy
-        self.energy -= ENERGY_DRAIN
+    def energy_drain(self):
+        # Fast speed and wide vision cost more energy.
+        # A higher efficiency gene reduces the total cost.
+        cost = (
+            BASE_DRAIN
+            + SPEED_DRAIN * self.genes.speed**2
+            + VISION_DRAIN * self.genes.vision
+        )
+        return cost / self.genes.efficiency
 
-        # Turn slightly so the movement looks natural
-        self.angle += random.uniform(-0.3, 0.3)
+    def find_nearest_food(self, foods):
+        nearest = None
+        nearest_distance = self.genes.vision
+        for food in foods:
+            distance = math.hypot(food.x - self.x, food.y - self.y)
+            if distance < nearest_distance:
+                nearest = food
+                nearest_distance = distance
+        return nearest
 
-        # Move forward in the current direction
-        self.x += math.cos(self.angle) * self.speed
-        self.y += math.sin(self.angle) * self.speed
+    def update(self, width, height, foods):
+        self.energy -= self.energy_drain()
+
+        target = self.find_nearest_food(foods)
+        if target is not None:
+            # Turn straight toward the food we can see
+            self.angle = math.atan2(target.y - self.y, target.x - self.x)
+        else:
+            # Nothing in sight, so wander around
+            self.angle += random.uniform(-0.3, 0.3)
+
+        self.x += math.cos(self.angle) * self.genes.speed
+        self.y += math.sin(self.angle) * self.genes.speed
 
         # Bounce off the left and right walls
         if self.x < self.radius:
@@ -53,12 +86,33 @@ class Creature:
         return distance <= self.radius + food.radius
 
     def eat(self, food):
-        self.energy = min(self.max_energy, self.energy + food.energy)
+        self.energy = min(MAX_ENERGY, self.energy + food.energy)
+
+    def can_reproduce(self):
+        return self.energy >= REPRODUCE_THRESHOLD
+
+    def reproduce(self):
+        """Pay the energy cost and return a mutated child."""
+        self.energy -= REPRODUCE_COST
+        child = Creature(
+            self.x,
+            self.y,
+            genes=self.genes.mutate(),
+            energy=CHILD_ENERGY,
+        )
+        return child
+
+    def color(self):
+        # Faster creatures look lighter, slower ones look darker
+        low, high = 0.8, 4.0
+        t = (self.genes.speed - low) / (high - low)
+        t = max(0.0, min(1.0, t))
+        return (int(40 + 200 * t), int(120 + 100 * t), 255)
 
     def draw(self, screen):
         pygame.draw.circle(
             screen,
-            CREATURE_COLOR,
+            self.color(),
             (int(self.x), int(self.y)),
             self.radius,
         )

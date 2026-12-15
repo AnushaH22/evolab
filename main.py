@@ -6,8 +6,8 @@ from src.creature import Creature
 from src.food import Food
 
 # Window settings
-WIDTH = 1100
-HEIGHT = 700
+WIDTH = 1000
+HEIGHT = 600
 FPS = 60
 
 # Colors
@@ -18,7 +18,8 @@ TEXT_COLOR = (220, 225, 235)
 START_CREATURES = 20
 START_FOOD = 40
 MAX_FOOD = 80
-FOOD_SPAWN_CHANCE = 0.05  # chance per frame
+FOOD_SPAWN_CHANCE = 0.10  # chance per frame
+MAX_CREATURES = 300
 
 
 def create_creatures(count):
@@ -38,6 +39,13 @@ def spawn_food():
 
 def create_food(count):
     return [spawn_food() for _ in range(count)]
+
+
+def average(creatures, gene_name):
+    if not creatures:
+        return 0.0
+    total = sum(getattr(c.genes, gene_name) for c in creatures)
+    return total / len(creatures)
 
 
 def main():
@@ -66,16 +74,22 @@ def main():
         if len(foods) < MAX_FOOD and random.random() < FOOD_SPAWN_CHANCE:
             foods.append(spawn_food())
 
-        # Update creatures and let them eat
+        # Update creatures, let them eat, and let them reproduce
+        babies = []
         for creature in creatures:
-            creature.update(WIDTH, HEIGHT)
+            creature.update(WIDTH, HEIGHT, foods)
+
             for food in foods[:]:
                 if creature.can_eat(food):
                     creature.eat(food)
                     foods.remove(food)
 
-        # Remove creatures that ran out of energy
-        creatures = [c for c in creatures if c.is_alive]
+            if creature.can_reproduce():
+                if len(creatures) + len(babies) < MAX_CREATURES:
+                    babies.append(creature.reproduce())
+
+        # Remove dead creatures and add the newborns
+        creatures = [c for c in creatures if c.is_alive] + babies
 
         # Draw everything
         screen.fill(BACKGROUND)
@@ -84,8 +98,14 @@ def main():
         for creature in creatures:
             creature.draw(screen)
 
-        stats = f"Creatures: {len(creatures)}   Food: {len(foods)}   (R = restart)"
-        screen.blit(font.render(stats, True, TEXT_COLOR), (10, 10))
+        line1 = f"Creatures: {len(creatures)}   Food: {len(foods)}   (R = restart)"
+        line2 = (
+            f"Avg speed: {average(creatures, 'speed'):.2f}   "
+            f"Avg vision: {average(creatures, 'vision'):.0f}   "
+            f"Avg efficiency: {average(creatures, 'efficiency'):.2f}"
+        )
+        screen.blit(font.render(line1, True, TEXT_COLOR), (10, 10))
+        screen.blit(font.render(line2, True, TEXT_COLOR), (10, 32))
 
         pygame.display.flip()
         clock.tick(FPS)
