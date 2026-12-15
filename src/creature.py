@@ -19,13 +19,14 @@ CHILD_ENERGY = 50.0
 
 
 class Creature:
-    def __init__(self, x, y, genes=None, energy=START_ENERGY):
+    def __init__(self, x, y, genes=None, energy=START_ENERGY, generation=1):
         self.x = x
         self.y = y
         self.genes = genes if genes is not None else Genes()
         self.radius = 6
         self.angle = random.uniform(0, 2 * math.pi)
         self.energy = energy
+        self.generation = generation
 
     @property
     def is_alive(self):
@@ -99,6 +100,8 @@ class Creature:
             self.y,
             genes=self.genes.mutate(),
             energy=CHILD_ENERGY,
+            generation=self.generation + 1,
+
         )
         return child
 

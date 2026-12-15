@@ -21,4 +21,11 @@ def test_reproduction_costs_energy():
     parent.reproduce()
     assert parent.energy == 70
     
+
+def test_child_generation_goes_up():
+    parent = Creature(10, 10, energy=130)
+    child = parent.reproduce()
+    assert child.generation == parent.generation + 1
+    
+    
     
