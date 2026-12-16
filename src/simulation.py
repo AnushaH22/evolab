@@ -1,6 +1,14 @@
+import math
 import random
 
 from src.creature import Creature
+from src.disasters import (
+    KINDS,
+    METEOR_RADIUS,
+    METEORS_PER_SHOWER,
+    MIN_POPULATION,
+    DisasterState,
+)
 from src.environment import Environment
 from src.food import Food
 from src.history import History
@@ -34,6 +42,7 @@ class Simulation:
         self.speed_index = 0
         self.food_index = FOOD_LEVELS.index(1.0)
         self.predators_enabled = True
+        self.disasters_enabled = True
         self.reset()
 
     # ----- state -----
@@ -43,6 +52,7 @@ class Simulation:
         self.foods = [self._new_food() for _ in range(START_FOOD)]
         self.predators = [self._new_predator() for _ in range(START_PREDATORS)]
         self.environment = Environment()
+        self.disasters = DisasterState()
         self.history = History()
         self.frame = 0
         self.steps_without_predators = 0
@@ -93,8 +103,45 @@ class Simulation:
                 self.predators = []
             else:
                 self.predators = [self._new_predator() for _ in range(START_PREDATORS)]
+        elif action == "disasters":
+            # This only switches AUTOMATIC disasters on or off
+            self.disasters_enabled = not self.disasters_enabled
+            if not self.disasters_enabled:
+                self.disasters.stop()
+        elif action == "trigger":
+            # Manual disasters always work, even when automatic ones are off
+            self.trigger_disaster()
         elif action == "restart":
             self.reset()
+
+    # ----- disasters -----
+
+    def trigger_disaster(self, kind=None):
+        """Start a disaster. Picks a random kind unless one is given."""
+        kind = kind or random.choice(KINDS)
+        if kind == "meteor":
+            for _ in range(METEORS_PER_SHOWER):
+                x = random.randint(0, self.width)
+                y = random.randint(0, self.height)
+                self.strike_meteor(x, y)
+        elif kind == "drought":
+            self.disasters.start("drought")
+            # The ground dries up, so half of the existing food disappears
+            self.foods = self.foods[: len(self.foods) // 2]
+        elif kind == "cold":
+            self.disasters.start("cold")
+        return kind
+
+    def strike_meteor(self, x, y):
+        """Destroy everything inside the blast radius."""
+
+        def outside(thing):
+            return math.hypot(thing.x - x, thing.y - y) > METEOR_RADIUS
+
+        self.creatures = [c for c in self.creatures if outside(c)]
+        self.predators = [p for p in self.predators if outside(p)]
+        self.foods = [f for f in self.foods if outside(f)]
+        self.disasters.add_impact(x, y)
 
     # ----- simulation -----
 
@@ -109,15 +156,29 @@ class Simulation:
         self.frame += 1
         self.environment.update()
 
-        # Spawn new food. The season and the food control decide how often.
-        chance = self.environment.spawn_chance * self.food_multiplier
+        # Automatic disasters only strike a population that is big enough to survive them
+        can_strike = self.disasters_enabled and len(self.creatures) >= MIN_POPULATION
+        if self.disasters.update(can_strike):
+            self.trigger_disaster()
+
+        # Spawn new food. The season, the food control and any drought decide how often.
+        chance = (
+            self.environment.spawn_chance
+            * self.food_multiplier
+            * self.disasters.food_multiplier
+        )
         if len(self.foods) < MAX_FOOD and random.random() < chance:
             self.foods.append(self._new_food())
 
         # Move, eat and reproduce
         babies = []
+        extra_drain = self.disasters.extra_drain
         for creature in self.creatures:
             creature.update(self.width, self.height, self.foods, self.predators)
+
+            # A cold snap makes every creature burn extra energy
+            if extra_drain:
+                creature.energy -= creature.energy_drain() * extra_drain
 
             for food in self.foods[:]:
                 if creature.can_eat(food):

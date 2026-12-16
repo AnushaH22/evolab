@@ -1,5 +1,6 @@
 import pygame
 
+from src.disasters import METEOR_RADIUS
 from src.history import MAX_SAMPLES
 from src.simulation import Simulation
 from src.stats import average
@@ -28,10 +29,17 @@ WARNING_COLOR = (255, 200, 90)
 POPULATION_COLOR = (80, 160, 255)
 FOOD_COLOR = (90, 220, 120)
 PREDATOR_COLOR = (255, 90, 90)
+METEOR_COLOR = (255, 120, 40)
 TRAIT_COLORS = {
     "speed": (255, 170, 80),
     "vision": (190, 130, 255),
     "efficiency": (240, 230, 100),
+}
+
+# How each ongoing disaster looks: (border and text color, banner text)
+DISASTER_STYLE = {
+    "drought": ((230, 160, 70), "DROUGHT - no food is growing"),
+    "cold": ((120, 200, 255), "COLD SNAP - creatures burn extra energy"),
 }
 
 # Dashboard positions (x = left edge of the panel content)
@@ -46,6 +54,8 @@ KEY_ACTIONS = {
     pygame.K_DOWN: "less_food",
     pygame.K_UP: "more_food",
     pygame.K_p: "predators",
+    pygame.K_d: "disasters",
+    pygame.K_t: "trigger",
     pygame.K_r: "restart",
 }
 
@@ -54,19 +64,17 @@ def make_buttons():
     layout = [
         ["pause", "slower", "faster"],
         ["less_food", "more_food", "restart"],
-        ["predators"],
+        ["predators", "disasters"],
     ]
     gap = 8
-    small_width = (CONTENT_WIDTH - 2 * gap) // 3
     buttons = []
     for row, actions in enumerate(layout):
+        # Buttons in a row share the width equally
+        width = (CONTENT_WIDTH - gap * (len(actions) - 1)) // len(actions)
+        y = 226 + row * 36
         for column, action in enumerate(actions):
-            y = 226 + row * 36
-            if len(actions) == 1:
-                buttons.append(Button(action, PANEL_X, y, CONTENT_WIDTH, 30))
-            else:
-                x = PANEL_X + column * (small_width + gap)
-                buttons.append(Button(action, x, y, small_width, 30))
+            x = PANEL_X + column * (width + gap)
+            buttons.append(Button(action, x, y, width, 30))
     return buttons
 
 
@@ -75,6 +83,8 @@ def button_label(action, sim):
         return "Resume" if sim.paused else "Pause"
     if action == "predators":
         return "Predators: ON" if sim.predators_enabled else "Predators: OFF"
+    if action == "disasters":
+        return "Disasters: ON" if sim.disasters_enabled else "Disasters: OFF"
     return {
         "slower": "Slower",
         "faster": "Faster",
@@ -89,7 +99,29 @@ def button_is_active(action, sim):
         return sim.paused
     if action == "predators":
         return sim.predators_enabled
+    if action == "disasters":
+        return sim.disasters_enabled
     return False
+
+
+def draw_centered(screen, font, text, color, y):
+    surface = font.render(text, True, color)
+    screen.blit(surface, (WORLD_WIDTH // 2 - surface.get_width() // 2, y))
+
+
+def draw_disasters(screen, big_font, sim):
+    disasters = sim.disasters
+
+    # Meteor blasts: a ring that grows out to the blast radius
+    for impact in disasters.impacts:
+        radius = max(6, int(METEOR_RADIUS * impact.progress))
+        pygame.draw.circle(screen, METEOR_COLOR, (int(impact.x), int(impact.y)), radius, 3)
+
+    # Drought and cold snap: a colored border and a banner
+    if disasters.active:
+        color, text = DISASTER_STYLE[disasters.active]
+        pygame.draw.rect(screen, color, (0, 0, WORLD_WIDTH, HEIGHT), 4)
+        draw_centered(screen, big_font, f"{text} ({disasters.seconds_left}s)", color, 52)
 
 
 def draw_world(screen, big_font, sim):
@@ -100,12 +132,12 @@ def draw_world(screen, big_font, sim):
     for predator in sim.predators:
         predator.draw(screen)
 
+    draw_disasters(screen, big_font, sim)
+
     if sim.is_extinct:
-        text = big_font.render("EXTINCT - press R to restart", True, WARNING_COLOR)
-        screen.blit(text, (WORLD_WIDTH // 2 - text.get_width() // 2, HEIGHT // 2))
+        draw_centered(screen, big_font, "EXTINCT - press R to restart", WARNING_COLOR, HEIGHT // 2)
     elif sim.paused:
-        text = big_font.render("PAUSED", True, WARNING_COLOR)
-        screen.blit(text, (WORLD_WIDTH // 2 - text.get_width() // 2, 20))
+        draw_centered(screen, big_font, "PAUSED", WARNING_COLOR, 20)
 
 
 def draw_panel(screen, fonts, sim, buttons):
@@ -185,11 +217,12 @@ def draw_panel(screen, fonts, sim, buttons):
     # Keyboard hints
     hints = [
         "Space=pause  R=restart",
-        "P=toggle predators",
+        "P=predators  D=disasters",
+        "T=trigger disaster  Click=meteor",
         "Left/Right=speed  Up/Down=food",
     ]
     for i, hint in enumerate(hints):
-        screen.blit(small_font.render(hint, True, DIM_TEXT), (PANEL_X, 632 + i * 18))
+        screen.blit(small_font.render(hint, True, DIM_TEXT), (PANEL_X, 622 + i * 17))
 
 
 def main():
@@ -216,9 +249,13 @@ def main():
             elif event.type == pygame.KEYDOWN and event.key in KEY_ACTIONS:
                 sim.handle_action(KEY_ACTIONS[event.key])
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                for button in buttons:
-                    if button.contains(event.pos):
-                        sim.handle_action(button.action)
+                if event.pos[0] < WORLD_WIDTH:
+                    # Clicking the world drops a meteor right there
+                    sim.strike_meteor(*event.pos)
+                else:
+                    for button in buttons:
+                        if button.contains(event.pos):
+                            sim.handle_action(button.action)
 
         sim.update()
 
