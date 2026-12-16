@@ -51,12 +51,27 @@ class Creature:
                 nearest = food
                 nearest_distance = distance
         return nearest
+    
+    
+    def find_nearest_predator(self, predators):
+        nearest = None
+        nearest_distance = self.genes.vision
+        for predator in predators:
+            distance = math.hypot(predator.x - self.x, predator.y - self.y)
+            if distance < nearest_distance:
+                nearest = predator
+                nearest_distance = distance
+        return nearest
 
-    def update(self, width, height, foods):
+    def update(self, width, height, foods, predators=()):
         self.energy -= self.energy_drain()
 
+        danger = self.find_nearest_predator(predators)
         target = self.find_nearest_food(foods)
-        if target is not None:
+        if danger is not None:
+            # Run directly away from the predator. Safety comes before food.
+            self.angle = math.atan2(self.y - danger.y, self.x - danger.x)
+        elif target is not None:
             # Turn straight toward the food we can see
             self.angle = math.atan2(target.y - self.y, target.x - self.x)
         else:
@@ -65,6 +80,8 @@ class Creature:
 
         self.x += math.cos(self.angle) * self.genes.speed
         self.y += math.sin(self.angle) * self.genes.speed
+
+        # ...the "Bounce off the left and right walls" code stays below, unchanged
 
         # Bounce off the left and right walls
         if self.x < self.radius:

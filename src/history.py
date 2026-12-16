@@ -13,11 +13,13 @@ class History:
         self.max_samples = max_samples
         self.population = deque(maxlen=max_samples)
         self.food = deque(maxlen=max_samples)
+        self.predators = deque(maxlen=max_samples)
         self.traits = {name: deque(maxlen=max_samples) for name in GENE_LIMITS}
 
-    def record(self, creatures, food_count):
+    def record(self, creatures, food_count, predator_count=0):
         self.population.append(len(creatures))
         self.food.append(food_count)
+        self.predators.append(predator_count)
 
         for name, values in self.traits.items():
             if creatures:

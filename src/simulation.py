@@ -4,6 +4,7 @@ from src.creature import Creature
 from src.environment import Environment
 from src.food import Food
 from src.history import History
+from src.predator import Predator
 
 # Simulation settings
 START_CREATURES = 20
@@ -16,6 +17,12 @@ SAMPLE_INTERVAL = 30  # record graph data every 30 steps (0.5 seconds)
 SPEEDS = [1, 2, 4, 8]  # simulation steps per frame
 FOOD_LEVELS = [0.25, 0.5, 1.0, 1.5, 2.0]  # multiplies the food spawn chance
 
+# Predator settings
+START_PREDATORS = 3
+MAX_PREDATORS = 12
+MIGRATION_DELAY = 1800  # steps without predators before new ones arrive (30 s)
+MIGRANTS = 2
+
 
 class Simulation:
     """Owns the whole world, so main.py only has to draw it."""
@@ -26,6 +33,7 @@ class Simulation:
         self.paused = False
         self.speed_index = 0
         self.food_index = FOOD_LEVELS.index(1.0)
+        self.predators_enabled = True
         self.reset()
 
     # ----- state -----
@@ -33,14 +41,21 @@ class Simulation:
     def reset(self):
         self.creatures = [self._new_creature() for _ in range(START_CREATURES)]
         self.foods = [self._new_food() for _ in range(START_FOOD)]
+        self.predators = [self._new_predator() for _ in range(START_PREDATORS)]
         self.environment = Environment()
         self.history = History()
         self.frame = 0
+        self.steps_without_predators = 0
 
     def _new_creature(self):
         x = random.randint(20, self.width - 20)
         y = random.randint(20, self.height - 20)
         return Creature(x, y)
+
+    def _new_predator(self):
+        x = random.randint(20, self.width - 20)
+        y = random.randint(20, self.height - 20)
+        return Predator(x, y)
 
     def _new_food(self):
         x = random.randint(10, self.width - 10)
@@ -72,6 +87,12 @@ class Simulation:
             self.food_index = min(len(FOOD_LEVELS) - 1, self.food_index + 1)
         elif action == "less_food":
             self.food_index = max(0, self.food_index - 1)
+        elif action == "predators":
+            self.predators_enabled = not self.predators_enabled
+            if not self.predators_enabled:
+                self.predators = []
+            else:
+                self.predators = [self._new_predator() for _ in range(START_PREDATORS)]
         elif action == "restart":
             self.reset()
 
@@ -96,7 +117,7 @@ class Simulation:
         # Move, eat and reproduce
         babies = []
         for creature in self.creatures:
-            creature.update(self.width, self.height, self.foods)
+            creature.update(self.width, self.height, self.foods, self.predators)
 
             for food in self.foods[:]:
                 if creature.can_eat(food):
@@ -107,10 +128,37 @@ class Simulation:
                 if len(self.creatures) + len(babies) < MAX_CREATURES:
                     babies.append(creature.reproduce())
 
+        self._update_predators()
+
         # Remove the dead and add the newborns
         self.creatures = [c for c in self.creatures if c.is_alive] + babies
 
         if self.frame % SAMPLE_INTERVAL == 0:
-            self.history.record(self.creatures, len(self.foods))
+            self.history.record(self.creatures, len(self.foods), len(self.predators))
+
+    def _update_predators(self):
+        pups = []
+        for predator in self.predators:
+            predator.update(self.width, self.height, self.creatures)
+
+            # Eat at most one creature per step
+            for prey in self.creatures:
+                if prey.is_alive and predator.can_eat(prey):
+                    predator.eat(prey)
+                    break
+
+            if predator.can_reproduce() and len(self.predators) + len(pups) < MAX_PREDATORS:
+                pups.append(predator.reproduce())
+
+        self.predators = [p for p in self.predators if p.is_alive] + pups
+
+        # If predators die out, a few wander in from outside after a while
+        if self.predators_enabled and not self.predators:
+            self.steps_without_predators += 1
+            if self.steps_without_predators >= MIGRATION_DELAY:
+                self.predators = [self._new_predator() for _ in range(MIGRANTS)]
+                self.steps_without_predators = 0
+        else:
+            self.steps_without_predators = 0
             
             
