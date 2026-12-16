@@ -1,161 +1,198 @@
-import random
-
 import pygame
 
-from src.creature import Creature
-from src.environment import Environment
-from src.food import Food
-from src.genes import GENE_LIMITS
-from src.stats import average, histogram
+from src.history import MAX_SAMPLES
+from src.simulation import Simulation
+from src.stats import average
+from src.ui import (
+    DIM_TEXT,
+    GRID_COLOR,
+    PANEL_COLOR,
+    TEXT_COLOR,
+    Button,
+    draw_graph,
+    draw_histogram,
+)
 
-# Window settings
-WIDTH = 1000
+# Window layout: the world on the left, the dashboard panel on the right
+WORLD_WIDTH = 1000
 HEIGHT = 600
+PANEL_WIDTH = 300
+WINDOW_WIDTH = WORLD_WIDTH + PANEL_WIDTH
 FPS = 60
 
 # Colors
 BACKGROUND = (18, 22, 30)
-TEXT_COLOR = (220, 225, 235)
-BAR_COLOR = (80, 160, 255)
-PANEL_COLOR = (28, 34, 46)
 SCARCE_COLOR = (255, 140, 90)
 PLENTIFUL_COLOR = (90, 220, 120)
+WARNING_COLOR = (255, 200, 90)
+POPULATION_COLOR = (80, 160, 255)
+FOOD_COLOR = (90, 220, 120)
+TRAIT_COLORS = {
+    "speed": (255, 170, 80),
+    "vision": (190, 130, 255),
+    "efficiency": (240, 230, 100),
+}
 
-# Simulation settings
-START_CREATURES = 20
-START_FOOD = 40
-MAX_FOOD = 80
-MAX_CREATURES = 300
+# Dashboard positions (x = left edge of the panel content)
+PANEL_X = WORLD_WIDTH + 15
+CONTENT_WIDTH = PANEL_WIDTH - 30
 
-# Histogram panel settings
-HIST_WIDTH = 150
-HIST_HEIGHT = 50
-HIST_BINS = 10
-
-
-def create_creatures(count):
-    creatures = []
-    for _ in range(count):
-        x = random.randint(20, WIDTH - 20)
-        y = random.randint(20, HEIGHT - 20)
-        creatures.append(Creature(x, y))
-    return creatures
-
-
-def spawn_food():
-    x = random.randint(10, WIDTH - 10)
-    y = random.randint(10, HEIGHT - 10)
-    return Food(x, y)
+# Keyboard shortcuts
+KEY_ACTIONS = {
+    pygame.K_SPACE: "pause",
+    pygame.K_LEFT: "slower",
+    pygame.K_RIGHT: "faster",
+    pygame.K_DOWN: "less_food",
+    pygame.K_UP: "more_food",
+    pygame.K_r: "restart",
+}
 
 
-def create_food(count):
-    return [spawn_food() for _ in range(count)]
+def make_buttons():
+    layout = [
+        ["pause", "slower", "faster"],
+        ["less_food", "more_food", "restart"],
+    ]
+    gap = 8
+    width = (CONTENT_WIDTH - 2 * gap) // 3
+    buttons = []
+    for row, actions in enumerate(layout):
+        for column, action in enumerate(actions):
+            x = PANEL_X + column * (width + gap)
+            y = 210 + row * 36
+            buttons.append(Button(action, x, y, width, 30))
+    return buttons
 
 
-def draw_histogram(screen, font, creatures, gene_name, x, y):
-    low, high = GENE_LIMITS[gene_name]
-    values = [getattr(c.genes, gene_name) for c in creatures]
-    counts = histogram(values, low, high, HIST_BINS)
-    tallest = max(counts) if counts else 0
+def button_label(action, sim):
+    if action == "pause":
+        return "Resume" if sim.paused else "Pause"
+    return {
+        "slower": "Slower",
+        "faster": "Faster",
+        "less_food": "Food -",
+        "more_food": "Food +",
+        "restart": "Restart",
+    }[action]
 
-    # Panel background and label
-    pygame.draw.rect(screen, PANEL_COLOR, (x, y, HIST_WIDTH, HIST_HEIGHT + 22))
-    screen.blit(font.render(gene_name, True, TEXT_COLOR), (x + 4, y + 2))
 
-    # One bar per bucket
-    bar_width = HIST_WIDTH // HIST_BINS
-    for i, count in enumerate(counts):
-        if tallest == 0:
-            continue
-        bar_height = int(HIST_HEIGHT * count / tallest)
-        bar_x = x + i * bar_width
-        bar_y = y + 22 + (HIST_HEIGHT - bar_height)
-        pygame.draw.rect(screen, BAR_COLOR, (bar_x + 1, bar_y, bar_width - 2, bar_height))
+def draw_world(screen, big_font, sim):
+    for food in sim.foods:
+        food.draw(screen)
+    for creature in sim.creatures:
+        creature.draw(screen)
+
+    if sim.is_extinct:
+        text = big_font.render("EXTINCT - press R to restart", True, WARNING_COLOR)
+        screen.blit(text, (WORLD_WIDTH // 2 - text.get_width() // 2, HEIGHT // 2))
+    elif sim.paused:
+        text = big_font.render("PAUSED", True, WARNING_COLOR)
+        screen.blit(text, (WORLD_WIDTH // 2 - text.get_width() // 2, 20))
+
+
+def draw_panel(screen, fonts, sim, buttons):
+    font, small_font, big_font = fonts
+
+    # Panel background
+    pygame.draw.rect(screen, PANEL_COLOR, (WORLD_WIDTH, 0, PANEL_WIDTH, HEIGHT))
+    pygame.draw.line(screen, GRID_COLOR, (WORLD_WIDTH, 0), (WORLD_WIDTH, HEIGHT))
+
+    # Title
+    screen.blit(big_font.render("EvoLab", True, TEXT_COLOR), (PANEL_X, 10))
+
+    # Text statistics
+    creatures = sim.creatures
+    newest = max((c.generation for c in creatures), default=0)
+    avg_speed = average([c.genes.speed for c in creatures])
+    avg_vision = average([c.genes.vision for c in creatures])
+    avg_efficiency = average([c.genes.efficiency for c in creatures])
+    env = sim.environment
+    season_color = SCARCE_COLOR if env.is_scarce else PLENTIFUL_COLOR
+
+    lines = [
+        (f"Creatures: {len(creatures)}  Food: {len(sim.foods)}", TEXT_COLOR),
+        (f"Generation: {newest}", TEXT_COLOR),
+        (f"Avg speed:      {avg_speed:.2f}", TRAIT_COLORS["speed"]),
+        (f"Avg vision:     {avg_vision:.0f}", TRAIT_COLORS["vision"]),
+        (f"Avg efficiency: {avg_efficiency:.2f}", TRAIT_COLORS["efficiency"]),
+        (f"Season: {env.season_name} {env.seconds_left}s", season_color),
+        (f"Sim speed: {sim.speed}x  Food: x{sim.food_multiplier}", DIM_TEXT),
+    ]
+    for i, (text, color) in enumerate(lines):
+        screen.blit(font.render(text, True, color), (PANEL_X, 44 + i * 22))
+
+    # Buttons
+    for button in buttons:
+        active = button.action == "pause" and sim.paused
+        button.draw(screen, small_font, button_label(button.action, sim), active)
+
+    # Population graph
+    most = max([10] + list(sim.history.population) + list(sim.history.food))
+    draw_graph(
+        screen, small_font, PANEL_X, 292, CONTENT_WIDTH, 120,
+        lines=[
+            ("Population", sim.history.population, POPULATION_COLOR),
+            ("Food", sim.history.food, FOOD_COLOR),
+        ],
+        max_points=MAX_SAMPLES,
+        y_max=most,
+        note=f"max {most}",
+    )
+
+    # Trait graph: how far each trait has moved from its starting value
+    changes = {name: sim.history.relative_change(name) for name in TRAIT_COLORS}
+    biggest = max([0.1] + [abs(v) for values in changes.values() for v in values])
+    draw_graph(
+        screen, small_font, PANEL_X, 424, CONTENT_WIDTH, 120,
+        lines=[(name, changes[name], TRAIT_COLORS[name]) for name in TRAIT_COLORS],
+        max_points=MAX_SAMPLES,
+        y_max=biggest,
+        y_min=-biggest,
+        note=f"+/-{biggest * 100:.0f}%",
+    )
+
+    # Trait distributions
+    for i, name in enumerate(TRAIT_COLORS):
+        draw_histogram(screen, small_font, creatures, name, PANEL_X + i * 91, 558)
+
+    # Keyboard hints
+    screen.blit(small_font.render("Space=pause  R=restart", True, DIM_TEXT), (PANEL_X, 646))
+    screen.blit(small_font.render("Left/Right=speed  Up/Down=food", True, DIM_TEXT), (PANEL_X, 664))
 
 
 def main():
     pygame.init()
 
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    screen = pygame.display.set_mode((WINDOW_WIDTH, HEIGHT))
     pygame.display.set_caption("EvoLab - Artificial Life Simulator")
 
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", 18)
-    small_font = pygame.font.SysFont("consolas", 14)
+    fonts = (
+        pygame.font.SysFont("consolas", 16),
+        pygame.font.SysFont("consolas", 14),
+        pygame.font.SysFont("consolas", 22),
+    )
 
-    creatures = create_creatures(START_CREATURES)
-    foods = create_food(START_FOOD)
-    environment = Environment()
+    sim = Simulation(WORLD_WIDTH, HEIGHT)
+    buttons = make_buttons()
     running = True
 
     while running:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_r:
-                # Press R to restart the simulation
-                creatures = create_creatures(START_CREATURES)
-                foods = create_food(START_FOOD)
-                environment = Environment()
+            elif event.type == pygame.KEYDOWN and event.key in KEY_ACTIONS:
+                sim.handle_action(KEY_ACTIONS[event.key])
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                for button in buttons:
+                    if button.contains(event.pos):
+                        sim.handle_action(button.action)
 
-        environment.update()
+        sim.update()
 
-        # Spawn new food. The season decides how often.
-        if len(foods) < MAX_FOOD and random.random() < environment.spawn_chance:
-            foods.append(spawn_food())
-
-        # Update creatures, let them eat, and let them reproduce
-        babies = []
-        for creature in creatures:
-            creature.update(WIDTH, HEIGHT, foods)
-
-            for food in foods[:]:
-                if creature.can_eat(food):
-                    creature.eat(food)
-                    foods.remove(food)
-
-            if creature.can_reproduce():
-                if len(creatures) + len(babies) < MAX_CREATURES:
-                    babies.append(creature.reproduce())
-
-        # Remove dead creatures and add the newborns
-        creatures = [c for c in creatures if c.is_alive] + babies
-
-        # Draw the world
         screen.fill(BACKGROUND)
-        for food in foods:
-            food.draw(screen)
-        for creature in creatures:
-            creature.draw(screen)
-
-        # Text statistics
-        newest = max((c.generation for c in creatures), default=0)
-        line1 = (
-            f"Creatures: {len(creatures)}   Food: {len(foods)}   "
-            f"Generation: {newest}   (R = restart)"
-        )
-        line2 = (
-            f"Avg speed: {average([c.genes.speed for c in creatures]):.2f}   "
-            f"Avg vision: {average([c.genes.vision for c in creatures]):.0f}   "
-            f"Avg efficiency: {average([c.genes.efficiency for c in creatures]):.2f}"
-        )
-        season_color = SCARCE_COLOR if environment.is_scarce else PLENTIFUL_COLOR
-        line3 = f"Season: {environment.season_name} ({environment.seconds_left}s left)"
-
-        screen.blit(font.render(line1, True, TEXT_COLOR), (10, 10))
-        screen.blit(font.render(line2, True, TEXT_COLOR), (10, 32))
-        screen.blit(font.render(line3, True, season_color), (10, 54))
-
-        # Trait distributions (bottom-left corner)
-        for i, gene_name in enumerate(GENE_LIMITS):
-            draw_histogram(
-                screen,
-                small_font,
-                creatures,
-                gene_name,
-                10 + i * (HIST_WIDTH + 10),
-                HEIGHT - HIST_HEIGHT - 32,
-            )
+        draw_world(screen, fonts[2], sim)
+        draw_panel(screen, fonts, sim, buttons)
 
         pygame.display.flip()
         clock.tick(FPS)
@@ -165,3 +202,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
+    
